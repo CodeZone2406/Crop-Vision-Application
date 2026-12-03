@@ -1,0 +1,41 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.env
+.venv/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE and Editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# FastAPI/Streamlit specific
+.env
+.env.*
+*.sqlite3
+*.log
+*.db
+
+# Streamlit specific
+.streamlit/secrets.toml
+.streamlit/config.toml
+
+# Distribution/Build artifacts
+dist/
+build/
+*.egg-info/
+*.whl
+*.zip   
+
+
+# Directories
+images/
+uploads/
