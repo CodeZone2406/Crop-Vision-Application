@@ -1,0 +1,392 @@
+import json
+import os
+import re
+from typing import Any
+
+import requests
+import streamlit as st
+
+
+DEFAULT_API_URL = os.getenv("CROP_API_URL", "http://127.0.0.1:8000").rstrip("/")
+REQUEST_TIMEOUT = 180
+
+
+st.set_page_config(
+    page_title="Crop Vision",
+    page_icon="🌿",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+    .stApp { background: #0b1110; color: #e8f1eb; }
+    [data-testid="stHeader"] { background: #0b1110; }
+    [data-testid="stSidebar"] {
+        background: #101a16;
+        border-right: 1px solid #26382d;
+    }
+    .hero {
+        padding: 1.5rem 1.8rem;
+        margin-bottom: 1.2rem;
+        border: 1px solid #304537;
+        border-radius: 18px;
+        background: linear-gradient(120deg, #17251c 0%, #111c17 100%);
+    }
+    .hero-label {
+        color: #9bd6a7;
+        font-size: .78rem;
+        font-weight: 700;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+    }
+    .hero h1 { margin: .35rem 0; color: #f0f7f1; }
+    .hero p { margin: 0; color: #bdcbbf; }
+    [data-testid="stFileUploader"] {
+        border: 1px dashed #476451;
+        border-radius: 14px;
+        background: #111b17;
+    }
+    [data-testid="stFileUploader"] label {
+        padding-left: .5rem;
+    }
+    [data-testid="stMetric"] {
+        padding: .8rem 1rem;
+        border: 1px solid #304537;
+        border-radius: 12px;
+        background: #111b17;
+    }
+    [data-testid="stExpander"] {
+        border-color: #304537;
+        border-radius: 12px;
+        background: #111b17;
+    }
+    [data-testid="stTextInput"] input {
+        color: #f0f7f1;
+        background: #17231d;
+    }
+    [data-testid="stCaptionContainer"] { color: #b2c1b6; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def api_url(path: str) -> str:
+    return f"{st.session_state.api_base_url.rstrip('/')}{path}"
+
+
+def get_history(base_url: str) -> list[dict[str, Any]]:
+    response = requests.get(
+        f"{base_url.rstrip('/')}/analyse/analyses",
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("The API returned an unexpected history format.")
+    analyses = data.get("analyses", [])
+    if not isinstance(analyses, list):
+        raise ValueError("The API returned an unexpected history format.")
+    return [item for item in analyses if isinstance(item, dict)]
+
+
+def select_analysis(analysis_id: str) -> None:
+    st.session_state.selected_analysis_id = analysis_id
+
+
+def readable_date(value: Any) -> str:
+    if not value:
+        return "Date unavailable"
+    return str(value).replace("T", " ").split(" ", 1)[0]
+
+
+def format_instructions(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return "No instructions were provided."
+
+    instructions = value.strip()
+    steps = re.split(r"\s+(?=\d+\.\s)", instructions)
+    if len(steps) > 1:
+        return "\n".join(step.strip() for step in steps)
+
+    lines = [line.strip() for line in instructions.splitlines() if line.strip()]
+    if len(lines) > 1:
+        return "\n".join(
+            line if re.match(r"^\d+\.\s", line) else f"{index}. {line}"
+            for index, line in enumerate(lines, start=1)
+        )
+
+    return instructions
+
+
+def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
+    crop = analysis.get("crop_detected") or "Plant not identified"
+    severity = str(analysis.get("severity") or "unknown").capitalize()
+    overall_health = analysis.get("overall_health") or "No health summary was provided."
+
+    left, middle, right = st.columns(3)
+    left.metric("Plant detected", crop)
+    middle.metric("Assessment", severity)
+    right.metric("Analyzed", readable_date(analysis.get("analysis_date")))
+
+    st.markdown("#### What this means")
+    st.write(overall_health)
+
+    diseases = analysis.get("diseases")
+    st.markdown("#### Findings")
+    if isinstance(diseases, list) and diseases:
+        for disease in diseases:
+            if not isinstance(disease, dict):
+                continue
+            name = disease.get("name") or "Unidentified finding"
+            confidence = disease.get("confidence")
+            label = name
+            if isinstance(confidence, (int, float)):
+                label += f" · {confidence:.0%} confidence"
+            with st.container(border=True):
+                st.write(label)
+                st.write(disease.get("description") or "No additional description.")
+    else:
+        st.info("No diseases were reported for this image.")
+
+    treatments = analysis.get("treatments")
+    st.markdown("#### Recommended next steps")
+    if isinstance(treatments, list) and treatments:
+        for index, treatment in enumerate(treatments, start=1):
+            if not isinstance(treatment, dict):
+                continue
+            title = treatment.get("treatment_name") or f"Recommendation {index}"
+            treatment_type = treatment.get("treatment_type")
+            urgency = treatment.get("urgency")
+            details = " · ".join(str(value) for value in (treatment_type, urgency) if value)
+            with st.expander(f"{index}. {title}" + (f" — {details}" if details else "")):
+                st.markdown(format_instructions(treatment.get("instructions")))
+    else:
+        st.info("No treatment recommendations were provided.")
+
+    notes = analysis.get("additional_notes")
+    if notes:
+        st.markdown("#### Additional notes")
+        st.write(notes)
+
+    with st.expander("View formatted JSON"):
+        st.json(analysis, expanded=True)
+        st.download_button(
+            "Download this result as JSON",
+            data=json.dumps(analysis, indent=2, ensure_ascii=False),
+            file_name="crop-analysis.json",
+            mime="application/json",
+            key=f"download-{key_prefix}-{analysis.get('analysis_id', 'result')}",
+        )
+
+
+if "api_base_url" not in st.session_state:
+    st.session_state.api_base_url = DEFAULT_API_URL
+if "last_results" not in st.session_state:
+    st.session_state.last_results = None
+if "selected_analysis_id" not in st.session_state:
+    st.session_state.selected_analysis_id = None
+if "analysis_history" not in st.session_state:
+    st.session_state.analysis_history = None
+if "history_api_url" not in st.session_state:
+    st.session_state.history_api_url = st.session_state.api_base_url.rstrip("/")
+if "history_error" not in st.session_state:
+    st.session_state.history_error = None
+
+
+with st.sidebar:
+    st.markdown("## 🌱 Crop Vision")
+    st.caption("Crop health analysis, made easier to understand.")
+    current_api_url = st.session_state.api_base_url.rstrip("/")
+    if st.session_state.history_api_url != current_api_url:
+        st.session_state.history_api_url = current_api_url
+        st.session_state.analysis_history = None
+        st.session_state.history_error = None
+
+    if st.button("＋ New analysis", use_container_width=True):
+        st.session_state.selected_analysis_id = None
+
+    st.divider()
+    st.markdown("### Analysis history")
+    if st.button("Refresh history", key="refresh-history", use_container_width=True):
+        st.session_state.analysis_history = None
+        st.session_state.history_error = None
+    try:
+        if st.session_state.analysis_history is None and not st.session_state.history_error:
+            st.session_state.analysis_history = get_history(current_api_url)
+        analyses = list(st.session_state.analysis_history or [])
+        analyses.sort(
+            key=lambda item: str(item.get("analysis_date") or ""),
+            reverse=True,
+        )
+    except requests.exceptions.HTTPError as error:
+        detail = error.response.text if error.response is not None else str(error)
+        st.session_state.history_error = f"Could not load history: {detail}"
+        analyses = []
+    except ValueError as error:
+        st.session_state.history_error = f"Could not read the history response: {error}"
+        analyses = []
+    except requests.exceptions.RequestException as error:
+        st.session_state.history_error = f"Could not connect to the history service: {error}"
+        analyses = []
+
+    if st.session_state.history_error:
+        st.error(st.session_state.history_error)
+    elif not analyses:
+        st.caption("No saved analyses yet.")
+    else:
+        for index, analysis in enumerate(analyses):
+            analysis_id = str(
+                analysis.get("analysis_id") or analysis.get("id") or f"history-{index}"
+            )
+            st.button(
+                str(analysis.get("title") or "Untitled analysis"),
+                key=f"history-link-{analysis_id}",
+                type=(
+                    "primary"
+                    if st.session_state.selected_analysis_id == analysis_id
+                    else "secondary"
+                ),
+                use_container_width=True,
+                on_click=select_analysis,
+                args=(analysis_id,),
+            )
+
+selected_analysis = next(
+    (
+        analysis
+        for index, analysis in enumerate(analyses)
+        if str(analysis.get("analysis_id") or analysis.get("id") or f"history-{index}")
+        == st.session_state.selected_analysis_id
+    ),
+    None,
+)
+
+if selected_analysis:
+    st.title(selected_analysis.get("crop_detected") or "Plant analysis")
+    st.caption(
+        f"Saved analysis · {readable_date(selected_analysis.get('analysis_date'))}"
+    )
+    render_analysis(selected_analysis, "selected-history")
+    st.stop()
+
+st.markdown(
+    """
+    <div class="hero">
+        <div class="hero-label">Crop health workspace</div>
+        <h1>Understand what your plants are telling you.</h1>
+        <p>Upload a photo for an AI assessment, practical recommendations, and a clear record of every analysis.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+analyze_tab = st.container(horizontal_alignment="center")
+
+with analyze_tab:
+    st.subheader("Upload plant images")
+    st.write("Choose one image or several to analyze them together.")
+    uploaded_files = st.file_uploader(
+        label="Select JPEG or PNG images",
+        type=["jpg", "jpeg", "png"],
+        accept_multiple_files=True,
+    )
+
+    if uploaded_files:
+        if len(uploaded_files) == 1:
+            uploaded_file = uploaded_files[0]
+            st.image(
+                uploaded_file,
+                caption=uploaded_file.name,
+                width=320,
+                alt=f"Preview of {uploaded_file.name}",
+            )
+            st.caption(f"{uploaded_file.size / 1024:.0f} KB")
+        else:
+            with st.container(
+                horizontal=True,
+                wrap=False,
+                height=360,
+                key="image-preview-gallery",
+            ):
+                for index, uploaded_file in enumerate(uploaded_files):
+                    with st.container(width=220, key=f"image-preview-card-{index}"):
+                        st.image(
+                            uploaded_file,
+                            width="stretch",
+                            alt=f"Preview of {uploaded_file.name}",
+                        )
+                        st.caption(uploaded_file.name)
+                        st.caption(f"{uploaded_file.size / 1024:.0f} KB")
+
+    if st.button(
+        "Analyze image" if len(uploaded_files or []) == 1 else "Analyze images",
+        type="primary",
+        disabled=not uploaded_files,
+        use_container_width=True,
+    ):
+        endpoint = "/analyse/" if len(uploaded_files) == 1 else "/analyse/batch"
+        field_name = "file" if len(uploaded_files) == 1 else "files"
+        files = [
+            (field_name, (item.name, item.getvalue(), item.type or "application/octet-stream"))
+            for item in uploaded_files
+        ]
+        try:
+            with st.spinner("Analyzing your image" + ("s" if len(files) > 1 else "") + "..."):
+                response = requests.post(
+                    api_url(endpoint),
+                    files=files,
+                    timeout=REQUEST_TIMEOUT,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise ValueError("The server returned an unexpected analysis format.")
+                st.session_state.last_results = payload
+                st.session_state.analysis_completed = True
+                st.session_state.analysis_history = None
+                st.session_state.history_error = None
+                st.rerun()
+        except requests.exceptions.HTTPError as error:
+            detail = error.response.text if error.response is not None else str(error)
+            st.error(f"The analysis request failed: {detail}")
+        except ValueError as error:
+            st.error(f"The server returned an invalid response: {error}")
+        except requests.exceptions.RequestException as error:
+            st.error(f"Could not connect to the analysis server: {error}")
+
+    result_payload = st.session_state.last_results
+    if result_payload:
+        if st.session_state.pop("analysis_completed", False):
+            st.success("Analysis complete. Your result has been saved to history.")
+        st.divider()
+        st.subheader("Analysis results")
+        batch_results = result_payload.get("results")
+        if isinstance(batch_results, list):
+            st.caption(f"{len(batch_results)} image(s) analyzed")
+            for index, item in enumerate(batch_results):
+                if not isinstance(item, dict):
+                    continue
+                filename = item.get("filename") or "Image result"
+                with st.container(border=True):
+                    st.markdown(f"### {filename} · {index + 1}")
+                    result = item.get("result")
+                    if isinstance(result, dict):
+                        render_analysis(result, f"latest-{index}")
+                    else:
+                        st.warning("This image did not include a readable analysis result.")
+        else:
+            result = result_payload.get("result")
+            if isinstance(result, dict):
+                render_analysis(result, "latest-single")
+            else:
+                st.warning("The server response did not include a readable analysis result.")
+        st.download_button(
+            "Download all results as JSON",
+            data=json.dumps(result_payload, indent=2, ensure_ascii=False),
+            file_name="crop-analysis-results.json",
+            mime="application/json",
+            key="download-all-results",
+        )
