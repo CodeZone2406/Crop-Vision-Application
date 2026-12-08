@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
 import uuid
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
+from auth import get_current_user
 from models.analysis_model import AnalysisResult
 from models.image_model import ImageRecord
+from models.user_model import UserRecord
 from services.image import validate_image, resize_image_if_needed, save_image
 from services.vision import vision_analyse_image
 from config.database import analysis_collection, images_collection
@@ -16,7 +18,11 @@ router = APIRouter(
 )
 
 
-async def process_single_image(file: UploadFile):
+async def process_single_image(
+    file: UploadFile,
+    current_user: UserRecord,
+    batch_id: str | None = None,
+):
     """Validate, store, and analyze a single uploaded image.
 
     Args:
@@ -51,6 +57,8 @@ async def process_single_image(file: UploadFile):
     created_at = datetime.now(timezone.utc)
     image_record = ImageRecord(
         image_id=image_id,
+        user_id=current_user.user_id,
+        batch_id=batch_id,
         filename=filename or unique_name,
         stored_filename=unique_name,
         content_type=content_type,
@@ -62,7 +70,9 @@ async def process_single_image(file: UploadFile):
     )
     analysis_record = AnalysisResult(
         analysis_id=analysis_id,
+        user_id=current_user.user_id,
         image_id=image_id,
+        batch_id=batch_id,
         analysis_date=created_at,
         **result,
     )
@@ -79,7 +89,10 @@ async def process_single_image(file: UploadFile):
     return result["title"], image_id, analysis_id, result
 
 @router.post("/batch")
-async def analyse_images(files: list[UploadFile] = File(...)):
+async def analyse_images(
+    files: list[UploadFile] = File(...),
+    current_user: UserRecord = Depends(get_current_user),
+):
     """Analyze multiple uploaded images.
 
     Args:
@@ -93,12 +106,17 @@ async def analyse_images(files: list[UploadFile] = File(...)):
     """
 
     results = []
+    batch_id = uuid.uuid4().hex
     for file in files:
         content_type = file.content_type
         if not content_type or not content_type.startswith("image/"):
             raise HTTPException(status_code=400, detail=f"Invalid file type for {file.filename}.Please upload an image.")
         
-        title, image_id, analysis_id, result = await process_single_image(file)
+        title, image_id, analysis_id, result = await process_single_image(
+            file,
+            current_user,
+            batch_id,
+        )
         results.append({
             "title": title,
             "image_id": image_id,
@@ -115,7 +133,10 @@ async def analyse_images(files: list[UploadFile] = File(...)):
     }
 
 @router.post("/")
-async def analyse_image(file: UploadFile = File(...)):
+async def analyse_image(
+    file: UploadFile = File(...),
+    current_user: UserRecord = Depends(get_current_user),
+):
     """Analyze a single uploaded image.
 
     Args:
@@ -131,7 +152,10 @@ async def analyse_image(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Invalid file type. Please upload an image.")
     
 
-    title, image_id, analysis_id, result = await process_single_image(file)
+    title, image_id, analysis_id, result = await process_single_image(
+        file,
+        current_user,
+    )
     
     return {
         "title": title,
@@ -145,7 +169,9 @@ async def analyse_image(file: UploadFile = File(...)):
     
 
 @router.get("/analyses")
-async def list_analyses():
+async def list_analyses(
+    current_user: UserRecord = Depends(get_current_user),
+):
     def _convert_obj(obj):
         # recursively convert ObjectId to str for JSON serialization
         if isinstance(obj, list):
@@ -166,13 +192,21 @@ async def list_analyses():
                 pass
         return obj
 
-    analyses = [_convert_obj(doc) for doc in analysis_collection.find()]
+    analyses = [
+        _convert_obj(doc)
+        for doc in analysis_collection.find({"user_id": current_user.user_id})
+    ]
     return {"analyses": analyses}
 
 @router.get("/analyses/{analysis_id}")
-async def get_analysis_by_id(analysis_id: str):
+async def get_analysis_by_id(
+    analysis_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+):
     analyses = []
-    cursor = analysis_collection.find({"analysis_id": analysis_id})
+    cursor = analysis_collection.find(
+        {"analysis_id": analysis_id, "user_id": current_user.user_id}
+    )
     
     for doc in cursor:
         doc["id"] = str(doc.pop("_id"))

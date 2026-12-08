@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from typing import Any
 
 import requests
@@ -77,9 +78,168 @@ def api_url(path: str) -> str:
     return f"{st.session_state.api_base_url.rstrip('/')}{path}"
 
 
-def get_history(base_url: str) -> list[dict[str, Any]]:
+def auth_headers() -> dict[str, str]:
+    local_token = st.session_state.get("local_access_token")
+    if isinstance(local_token, str) and local_token:
+        return {"Authorization": f"Bearer {local_token}"}
+
+    try:
+        token = st.user.tokens["id"]
+    except KeyError as error:
+        raise RuntimeError(
+            'Google ID token is unavailable. Add expose_tokens = ["id"] '
+            "to the [auth] section in .streamlit/secrets.toml."
+        ) from error
+
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("Google returned an empty identity token.")
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def submit_local_auth(
+    path: str,
+    email: str,
+    password: str,
+    username: str | None = None,
+) -> None:
+    credentials = {"email": email, "password": password}
+    if username is not None:
+        credentials["username"] = username
+
+    try:
+        response = requests.post(
+            f"{DEFAULT_API_URL}/auth/{path}",
+            json=credentials,
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("The authentication service returned an invalid response.")
+        access_token = payload.get("access_token")
+        expires_in = payload.get("expires_in")
+        username = payload.get("username")
+        if (
+            not isinstance(access_token, str)
+            or not access_token
+            or not isinstance(expires_in, int)
+            or not isinstance(username, str)
+        ):
+            raise ValueError("The authentication service returned an invalid response.")
+    except requests.exceptions.HTTPError as error:
+        try:
+            body = error.response.json() if error.response is not None else {}
+        except ValueError:
+            body = {}
+        detail = body.get("detail") if isinstance(body, dict) else None
+        st.error(str(detail or "Email/password authentication failed."))
+        return
+    except ValueError as error:
+        st.error(f"Could not read the authentication response: {error}")
+        return
+    except requests.exceptions.RequestException as error:
+        st.error(f"Could not connect to the authentication service: {error}")
+        return
+
+    st.session_state.local_access_token = access_token
+    st.session_state.local_auth_expires_at = time.time() + expires_in
+    st.session_state.local_auth_username = username
+    st.rerun()
+
+
+def render_auth_page(google_auth_available: bool) -> None:
+    login_column = st.columns([1, 1.2, 1])[1]
+    with login_column:
+        with st.container(border=True):
+            st.markdown(":material/eco: Crop Vision")
+            st.title("Welcome")
+            auth_mode = st.segmented_control(
+                "Account",
+                ["Log in", "Sign up"],
+                default="Log in",
+                key="auth-mode",
+            )
+
+            if auth_mode == "Sign up":
+                with st.form("signup-form"):
+                    username = st.text_input("Username", key="signup-username")
+                    email = st.text_input("Email address", key="signup-email")
+                    password = st.text_input(
+                        "Password",
+                        type="password",
+                        key="signup-password",
+                    )
+                    confirmation = st.text_input(
+                        "Confirm password",
+                        type="password",
+                        key="signup-password-confirmation",
+                    )
+                    submitted = st.form_submit_button(
+                        "Create account",
+                        type="primary",
+                        width="stretch",
+                    )
+                if submitted:
+                    if password != confirmation:
+                        st.error("The passwords do not match.")
+                    else:
+                        submit_local_auth(
+                            "signup",
+                            email,
+                            password,
+                            username,
+                        )
+            else:
+                with st.form("login-form"):
+                    email = st.text_input("Email address", key="login-email")
+                    password = st.text_input(
+                        "Password",
+                        type="password",
+                        key="login-password",
+                    )
+                    submitted = st.form_submit_button(
+                        "Log in",
+                        type="primary",
+                        width="stretch",
+                    )
+                if submitted:
+                    submit_local_auth("login", email, password)
+
+            if google_auth_available:
+                st.divider()
+                if st.button(
+                    "Sign up or log in with Google",
+                    icon=":material/login:",
+                    width="stretch",
+                ):
+                    st.login()
+                st.caption(
+                    "New Google users are signed up automatically; existing "
+                    "users are logged in."
+                )
+            else:
+                st.divider()
+                st.button(
+                    "Sign up or log in with Google",
+                    icon=":material/login:",
+                    width="stretch",
+                    disabled=True,
+                )
+                st.warning(
+                    "Google sign-in is not configured for this Streamlit "
+                    "process. Start the app from the repository root and "
+                    "configure `[auth]` in `.streamlit/secrets.toml`."
+                )
+
+
+def get_history(
+    base_url: str,
+    headers: dict[str, str],
+) -> list[dict[str, Any]]:
     response = requests.get(
         f"{base_url.rstrip('/')}/analyse/analyses",
+        headers=headers,
         timeout=REQUEST_TIMEOUT,
     )
     response.raise_for_status()
@@ -184,6 +344,40 @@ def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
 
 if "api_base_url" not in st.session_state:
     st.session_state.api_base_url = DEFAULT_API_URL
+
+google_auth_available = hasattr(st.user, "is_logged_in")
+google_login_status = bool(getattr(st.user, "is_logged_in", False))
+if google_login_status:
+    expires_at = st.user.get("exp", 0)
+    if not isinstance(expires_at, (int, float)) or expires_at <= time.time():
+        st.logout()
+        st.stop()
+
+local_token = st.session_state.get("local_access_token")
+local_expires_at = st.session_state.get("local_auth_expires_at", 0)
+if local_token and (
+    not isinstance(local_expires_at, (int, float))
+    or local_expires_at <= time.time()
+):
+    for key in (
+        "local_access_token",
+        "local_auth_expires_at",
+        "local_auth_username",
+    ):
+        st.session_state.pop(key, None)
+    local_token = None
+
+if not google_login_status and not local_token:
+    render_auth_page(google_auth_available)
+    st.stop()
+
+try:
+    API_HEADERS = auth_headers()
+except RuntimeError as error:
+    st.error(str(error), title="Google sign-in configuration")
+    st.stop()
+
+
 if "last_results" not in st.session_state:
     st.session_state.last_results = None
 if "selected_analysis_id" not in st.session_state:
@@ -196,26 +390,49 @@ if "history_error" not in st.session_state:
     st.session_state.history_error = None
 
 
+username = (
+    st.session_state.get("local_auth_username")
+    if local_token
+    else st.user.get("email", "Google user")
+)
+
 with st.sidebar:
     st.markdown("## 🌱 Crop Vision")
     st.caption("Crop health analysis, made easier to understand.")
+    st.caption(f"Username: {username}")
+    if st.button("Log out", icon=":material/logout:", width="stretch"):
+        if local_token:
+            for key in (
+                "local_access_token",
+                "local_auth_expires_at",
+                "local_auth_username",
+            ):
+                st.session_state.pop(key, None)
+            st.rerun()
+        else:
+            st.logout()
+            st.stop()
+
     current_api_url = st.session_state.api_base_url.rstrip("/")
     if st.session_state.history_api_url != current_api_url:
         st.session_state.history_api_url = current_api_url
         st.session_state.analysis_history = None
         st.session_state.history_error = None
 
-    if st.button("＋ New analysis", use_container_width=True):
+    if st.button("＋ New analysis", width="stretch"):
         st.session_state.selected_analysis_id = None
 
     st.divider()
     st.markdown("### Analysis history")
-    if st.button("Refresh history", key="refresh-history", use_container_width=True):
+    if st.button("Refresh history", key="refresh-history", width="stretch"):
         st.session_state.analysis_history = None
         st.session_state.history_error = None
     try:
         if st.session_state.analysis_history is None and not st.session_state.history_error:
-            st.session_state.analysis_history = get_history(current_api_url)
+            st.session_state.analysis_history = get_history(
+                current_api_url,
+                API_HEADERS,
+            )
         analyses = list(st.session_state.analysis_history or [])
         analyses.sort(
             key=lambda item: str(item.get("analysis_date") or ""),
@@ -249,7 +466,7 @@ with st.sidebar:
                     if st.session_state.selected_analysis_id == analysis_id
                     else "secondary"
                 ),
-                use_container_width=True,
+                width="stretch",
                 on_click=select_analysis,
                 args=(analysis_id,),
             )
@@ -263,6 +480,8 @@ selected_analysis = next(
     ),
     None,
 )
+
+st.subheader(f"Welcome, {username}")
 
 if selected_analysis:
     st.title(selected_analysis.get("crop_detected") or "Plant analysis")
@@ -325,7 +544,7 @@ with analyze_tab:
         "Analyze image" if len(uploaded_files or []) == 1 else "Analyze images",
         type="primary",
         disabled=not uploaded_files,
-        use_container_width=True,
+        width="stretch",
     ):
         endpoint = "/analyse/" if len(uploaded_files) == 1 else "/analyse/batch"
         field_name = "file" if len(uploaded_files) == 1 else "files"
@@ -338,6 +557,7 @@ with analyze_tab:
                 response = requests.post(
                     api_url(endpoint),
                     files=files,
+                    headers=API_HEADERS,
                     timeout=REQUEST_TIMEOUT,
                 )
                 response.raise_for_status()

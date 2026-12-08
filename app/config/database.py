@@ -14,8 +14,16 @@ client = MongoClient(mongodb_uri)
 db = client["netra_vision_db"]
 analysis_collection = db["analysis"]
 images_collection = db["images"]
+users_collection = db["users"]
 
 def init_db():
     images_collection.create_index("image_id", unique=True)
     analysis_collection.create_index("analysis_id")
+    users_collection.create_index("user_id", unique=True)
+    users_collection.create_index("username", unique=True)
+    users_collection.create_index(
+        "email",
+        unique=True,
+        partialFilterExpression={"email": {"$type": "string"}},
+    )
     print("Database indexes initialized successfully")

@@ -27,7 +27,9 @@ class AnalysisAssessment(BaseModel):
 
 class AnalysisResult(AnalysisAssessment):
     analysis_id: str
+    user_id: str
     image_id: str
+    batch_id: str | None = None
     analysis_date: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
