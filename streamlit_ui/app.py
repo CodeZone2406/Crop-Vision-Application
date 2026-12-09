@@ -399,7 +399,6 @@ username = (
 with st.sidebar:
     st.markdown("## 🌱 Crop Vision")
     st.caption("Crop health analysis, made easier to understand.")
-    st.caption(f"Username: {username}")
     if st.button("Log out", icon=":material/logout:", width="stretch"):
         if local_token:
             for key in (
