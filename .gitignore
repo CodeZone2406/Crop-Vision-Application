@@ -39,6 +39,7 @@ build/
 # Directories
 images/
 uploads/
+tests/
 
 # Files
 test_app.py
