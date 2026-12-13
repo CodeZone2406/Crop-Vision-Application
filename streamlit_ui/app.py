@@ -12,6 +12,11 @@ DEFAULT_API_URL = os.getenv("CROP_API_URL", "http://127.0.0.1:8000").rstrip("/")
 REQUEST_TIMEOUT = 180
 
 
+PROVIDER_MAP = {
+    "Gemini 3.8 Flash": "gemini",
+    "GPT-6 Luna (OpenAI)": "openai",
+}
+
 st.set_page_config(
     page_title="Crop Vision",
     page_icon="🌿",
@@ -342,6 +347,8 @@ def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
         )
 
 
+
+
 if "api_base_url" not in st.session_state:
     st.session_state.api_base_url = DEFAULT_API_URL
 
@@ -511,6 +518,14 @@ with analyze_tab:
         type=["jpg", "jpeg", "png"],
         accept_multiple_files=True,
     )
+    
+    with st.sidebar:
+        st.header("Model Configuration")
+        selected_label = st.radio(
+            "Select LLM",
+            list(PROVIDER_MAP.keys()),
+        )
+        selected_provider = PROVIDER_MAP[selected_label]
 
     if uploaded_files:
         if len(uploaded_files) == 1:
@@ -556,6 +571,7 @@ with analyze_tab:
                 response = requests.post(
                     api_url(endpoint),
                     files=files,
+                    data={"provider": selected_provider},
                     headers=API_HEADERS,
                     timeout=REQUEST_TIMEOUT,
                 )

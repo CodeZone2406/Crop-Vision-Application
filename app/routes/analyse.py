@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
+from fastapi import APIRouter, Form, UploadFile, File, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
 from auth import get_current_user
 from models.analysis_model import AnalysisResult
@@ -22,6 +22,7 @@ async def process_single_image(
     file: UploadFile,
     current_user: UserRecord,
     batch_id: str | None = None,
+    provider: str | None = None,
 ):
     """Validate, store, and analyze a single uploaded image.
 
@@ -51,7 +52,7 @@ async def process_single_image(
     ext = filename.rsplit(".", 1)[-1] if "." in filename else "jpg"
     unique_name = f"{uuid.uuid4().hex}.{ext}"
     path = save_image(processed, "uploads", unique_name)
-    result = await vision_analyse_image(path, content_type)
+    result = await vision_analyse_image(path, content_type, provider)
     image_id = uuid.uuid4().hex
     analysis_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc)
@@ -92,6 +93,7 @@ async def process_single_image(
 async def analyse_images(
     files: list[UploadFile] = File(...),
     current_user: UserRecord = Depends(get_current_user),
+    provider: str | None = Form(None),
 ):
     """Analyze multiple uploaded images.
 
@@ -116,6 +118,7 @@ async def analyse_images(
             file,
             current_user,
             batch_id,
+            provider=provider,
         )
         results.append({
             "title": title,
@@ -136,6 +139,7 @@ async def analyse_images(
 async def analyse_image(
     file: UploadFile = File(...),
     current_user: UserRecord = Depends(get_current_user),
+    provider: str | None = Form(None),
 ):
     """Analyze a single uploaded image.
 
@@ -155,6 +159,7 @@ async def analyse_image(
     title, image_id, analysis_id, result = await process_single_image(
         file,
         current_user,
+        provider=provider,
     )
     
     return {

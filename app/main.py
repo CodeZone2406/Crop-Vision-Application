@@ -1,8 +1,18 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from config.database import init_db
 from dotenv import load_dotenv
+import logging
+import time
 
 load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+logger = logging.getLogger("crop_vision_logger")
+
 
 from routes.auth_routes import router as auth_router
 from routes.analyse import router as analyze_router
@@ -12,6 +22,24 @@ app = FastAPI(
     description="AI-powered crop disease detection using Gemini Vision. Upload plant photos, get disease diagnosis and treatment plans.",
     version="1.0.0"
 )
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+  start_time = time.perf_counter()
+
+  # Process the request
+  response = await call_next(request)
+
+  # Calculate processing time in milliseconds
+  process_time = (time.perf_counter() - start_time) * 1000
+
+  # Log in a Morgan-like format: METHOD /path STATUS - TIME ms
+  logger.info(
+      f"{request.method} {request.url.path} {response.status_code} -"
+      f" {process_time:.2f} ms"
+  )
+
+  return response
 
 @app.on_event("startup")
 def startup_event():
