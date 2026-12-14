@@ -336,15 +336,7 @@ def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
         st.markdown("#### Additional notes")
         st.write(notes)
 
-    with st.expander("View formatted JSON"):
-        st.json(analysis, expanded=True)
-        st.download_button(
-            "Download this result as JSON",
-            data=json.dumps(analysis, indent=2, ensure_ascii=False),
-            file_name="crop-analysis.json",
-            mime="application/json",
-            key=f"download-{key_prefix}-{analysis.get('analysis_id', 'result')}",
-        )
+    
 
 
 
@@ -618,10 +610,4 @@ with analyze_tab:
                 render_analysis(result, "latest-single")
             else:
                 st.warning("The server response did not include a readable analysis result.")
-        st.download_button(
-            "Download all results as JSON",
-            data=json.dumps(result_payload, indent=2, ensure_ascii=False),
-            file_name="crop-analysis-results.json",
-            mime="application/json",
-            key="download-all-results",
-        )
+        
