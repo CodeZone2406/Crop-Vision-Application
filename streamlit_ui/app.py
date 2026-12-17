@@ -587,9 +587,9 @@ with analyze_tab:
                 if error.response is not None
                 else None
             )
-            if status_code == 503:
+            if status_code in (429, 503):
                 st.error(
-                    "The AI service is temporarily unavailable. "
+                    "The AI service is temporarily unavailable or rate-limited. "
                     "Please try again shortly."
                 )
             elif status_code == 504:

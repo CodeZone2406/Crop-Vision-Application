@@ -7,6 +7,7 @@ from google.genai.errors import APIError as GeminiAPIError
 from langchain_core.messages import HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
+import openai
 from models.analysis_model import AnalysisAssessment
 
 MODEL_TIMEOUT_SECONDS = 180
@@ -121,6 +122,7 @@ def get_model(provider: str | None = None):
         model = ChatOpenAI(
             model=model_name,
             api_key=api_key, # pyright: ignore[reportArgumentType]
+            timeout=MODEL_TIMEOUT_SECONDS,
         )
         
     elif provider == 'gemini':
@@ -196,5 +198,11 @@ async def vision_analyse_image(image_path: str, content_type: str | None, provid
                 "Gemini is temporarily unavailable. Please try again shortly."
             ) from error
         raise
+    except openai.RateLimitError as error:
+        raise ModelProviderUnavailableError(
+            "The AI service is temporarily rate-limited. Please try again shortly."
+        ) from error
+    except openai.APITimeoutError as error:
+        raise TimeoutError("The OpenAI model request timed out.") from error
 
     return response.model_dump(mode="json") # pyright: ignore[reportAttributeAccessIssue]
