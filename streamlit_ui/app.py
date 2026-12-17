@@ -16,6 +16,63 @@ PROVIDER_MAP = {
     "GPT-6 Luna (OpenAI)": "openai",
 }
 
+
+class AuthenticationError(Exception):
+    title = "Authentication failed"
+    user_message = "Could not complete authentication. Please try again."
+
+
+class InvalidCredentialsError(AuthenticationError):
+    user_message = "Invalid email or password. Check your details and try again."
+
+
+class AccountConflictError(AuthenticationError):
+    title = "Account already exists"
+    user_message = (
+        "That username or email is already in use. Try logging in instead."
+    )
+
+
+class AuthenticationInputError(AuthenticationError):
+    title = "Try Again"
+
+    def __init__(self, path: str) -> None:
+        if path == "signup":
+            self.user_message = (
+                "Enter a valid email and username. Your username must be 1-64 "
+                "characters, and your password must be 12-128 characters."
+            )
+        else:
+            self.user_message = "Enter a valid email address and password."
+        super().__init__(self.user_message)
+
+
+class AuthenticationServiceError(AuthenticationError):
+    title = "Service unavailable"
+    user_message = (
+        "The authentication service is temporarily unavailable. Please try again."
+    )
+
+
+class AuthenticationTimeoutError(AuthenticationError):
+    title = "Request timed out"
+    user_message = "The authentication request timed out. Please try again."
+
+
+class AuthenticationConnectionError(AuthenticationError):
+    title = "Connection problem"
+    user_message = (
+        "Could not connect to the authentication service. Please try again."
+    )
+
+
+class AuthenticationResponseError(AuthenticationError):
+    title = "Unexpected response"
+    user_message = (
+        "The authentication service returned an invalid response. Please try again."
+    )
+
+
 st.set_page_config(
     page_title="Crop Vision",
     page_icon="🌿",
@@ -112,15 +169,38 @@ def submit_local_auth(
         credentials["username"] = username
 
     try:
-        response = requests.post(
-            f"{DEFAULT_API_URL}/auth/{path}",
-            json=credentials,
-            timeout=REQUEST_TIMEOUT,
-        )
-        response.raise_for_status()
-        payload = response.json()
+        try:
+            response = requests.post(
+                f"{DEFAULT_API_URL}/auth/{path}",
+                json=credentials,
+                timeout=REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+        except requests.exceptions.HTTPError as error:
+            status_code = (
+                error.response.status_code
+                if error.response is not None
+                else None
+            )
+            if status_code == 401:
+                raise InvalidCredentialsError from error
+            if status_code == 409:
+                raise AccountConflictError from error
+            if status_code == 422:
+                raise AuthenticationInputError(path) from error
+            if status_code == 429 or (
+                status_code is not None and status_code >= 500
+            ):
+                raise AuthenticationServiceError from error
+            raise AuthenticationError from error
+
+        try:
+            payload = response.json()
+        except ValueError as error:
+            raise AuthenticationResponseError from error
+
         if not isinstance(payload, dict):
-            raise ValueError("The authentication service returned an invalid response.")
+            raise AuthenticationResponseError
         access_token = payload.get("access_token")
         expires_in = payload.get("expires_in")
         username = payload.get("username")
@@ -129,21 +209,23 @@ def submit_local_auth(
             or not access_token
             or not isinstance(expires_in, int)
             or not isinstance(username, str)
+            or not username
         ):
-            raise ValueError("The authentication service returned an invalid response.")
-    except requests.exceptions.HTTPError as error:
-        try:
-            body = error.response.json() if error.response is not None else {}
-        except ValueError:
-            body = {}
-        detail = body.get("detail") if isinstance(body, dict) else None
-        st.error(str(detail or "Email/password authentication failed."))
+            raise AuthenticationResponseError
+    except AuthenticationError as error:
+        st.error(error.user_message, title=error.title)
         return
-    except ValueError as error:
-        st.error(f"Could not read the authentication response: {error}")
+    except requests.exceptions.Timeout:
+        auth_error = AuthenticationTimeoutError()
+        st.error(auth_error.user_message, title=auth_error.title)
         return
-    except requests.exceptions.RequestException as error:
-        st.error(f"Could not connect to the authentication service: {error}")
+    except requests.exceptions.ConnectionError:
+        auth_error = AuthenticationConnectionError()
+        st.error(auth_error.user_message, title=auth_error.title)
+        return
+    except requests.exceptions.RequestException:
+        auth_error = AuthenticationConnectionError()
+        st.error(auth_error.user_message, title=auth_error.title)
         return
 
     st.session_state.local_access_token = access_token
