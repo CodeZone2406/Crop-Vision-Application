@@ -7,7 +7,6 @@ from typing import Any
 import requests
 import streamlit as st
 
-
 DEFAULT_API_URL = os.getenv("CROP_API_URL", "http://127.0.0.1:8000").rstrip("/")
 REQUEST_TIMEOUT = 180
 
@@ -257,6 +256,27 @@ def get_history(
     return [item for item in analyses if isinstance(item, dict)]
 
 
+def get_analysis_image(
+    base_url: str,
+    headers: dict[str, str],
+    image_id: str,
+) -> bytes:
+    response = requests.get(
+        f"{base_url.rstrip('/')}/analyse/images/{image_id}",
+        headers=headers,
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    if not response.content:
+        raise ValueError("The image service returned an empty image.")
+    return response.content
+
+
+@st.dialog(title = "Analysis Image", width="medium", position = "center", dismissible = True)
+def show_analysis_image(image_data: bytes, alt_text: str) -> None:
+    st.image(image_data, width="stretch", alt=alt_text)
+
+
 def select_analysis(analysis_id: str) -> None:
     st.session_state.selected_analysis_id = analysis_id
 
@@ -479,9 +499,47 @@ selected_analysis = next(
     None,
 )
 
-st.subheader(f"Welcome, {username}")
+
 
 if selected_analysis:
+    image_id = selected_analysis.get("image_id")
+    if isinstance(image_id, str) and image_id:
+        image_alt = (
+            "Uploaded plant image for "
+            f"{selected_analysis.get('title') or 'this analysis'}"
+        )
+        try:
+            image_data = get_analysis_image(
+                st.session_state.api_base_url,
+                API_HEADERS,
+                image_id,
+            )
+        except requests.exceptions.HTTPError as error:
+            status_code = (
+                error.response.status_code
+                if error.response is not None
+                else None
+            )
+            if status_code == 404:
+                st.info("The image for this analysis is no longer available.")
+            else:
+                st.error(f"Could not load the analysis image (HTTP {status_code}).")
+        except ValueError as error:
+            st.error(f"Could not load the analysis image: {error}")
+        except requests.exceptions.RequestException as error:
+            st.error(f"Could not connect to the image service: {error}")
+        else:
+            image_column, _ = st.columns([1, 5])
+            with image_column:
+                st.image(image_data, width=160, alt=image_alt)
+                if st.button(
+                    "Enlarge image",
+                    key=f"enlarge-analysis-image-{image_id}",
+                    icon=":material/zoom_in:",
+                ):
+                    show_analysis_image(image_data, image_alt)
+            
+
     st.title(selected_analysis.get("crop_detected") or "Plant analysis")
     st.caption(
         f"Saved analysis · {readable_date(selected_analysis.get('analysis_date'))}"

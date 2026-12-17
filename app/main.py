@@ -59,6 +59,7 @@ async def root():
             "POST /analyse": "Upload an image for disease detection",
             "POST /analyse/batch": "Upload multiple images for batch disease detection",
             "GET /analyses": "Retrieve a list of all analyses performed",
-            "GET /analyses/{analysis_id}": "Retrieve the details of a specific analysis by ID"
+            "GET /analyses/{analysis_id}": "Retrieve the details of a specific analysis by ID",
+            "GET /analyse/images/{image_id}": "Retrieve an image belonging to the authenticated user",
         }
     }

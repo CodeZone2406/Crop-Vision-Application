@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
+import os
 import uuid
 
 from fastapi import APIRouter, Form, UploadFile, File, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from auth import get_current_user
 from models.analysis_model import AnalysisResult
 from models.image_model import ImageRecord
@@ -215,6 +217,28 @@ async def list_analyses(
         for doc in analysis_collection.find({"user_id": current_user.user_id})
     ]
     return {"analyses": analyses}
+
+
+@router.get("/images/{image_id}")
+async def get_analysis_image(
+    image_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+):
+    image = images_collection.find_one(
+        {"image_id": image_id, "user_id": current_user.user_id}
+    )
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found.")
+
+    file_path = image.get("file_path")
+    if not isinstance(file_path, str) or not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="Image file not found.")
+
+    return FileResponse(
+        path=file_path,
+        media_type=image.get("content_type") or "application/octet-stream",
+    )
+
 
 @router.get("/analyses/{analysis_id}")
 async def get_analysis_by_id(
