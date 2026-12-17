@@ -565,7 +565,7 @@ with analyze_tab:
                     files=files,
                     data={"provider": selected_provider},
                     headers=API_HEADERS,
-                    timeout=REQUEST_TIMEOUT,
+                    timeout=(10, REQUEST_TIMEOUT * len(files) + 30),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -576,9 +576,30 @@ with analyze_tab:
                 st.session_state.analysis_history = None
                 st.session_state.history_error = None
                 st.rerun()
+        except requests.exceptions.Timeout:
+            st.error(
+                "The analysis request timed out. The model may be busy; "
+                "please try again."
+            )
         except requests.exceptions.HTTPError as error:
-            detail = error.response.text if error.response is not None else str(error)
-            st.error(f"The analysis request failed: {detail}")
+            status_code = (
+                error.response.status_code
+                if error.response is not None
+                else None
+            )
+            if status_code == 503:
+                st.error(
+                    "The AI service is temporarily unavailable. "
+                    "Please try again shortly."
+                )
+            elif status_code == 504:
+                st.error(
+                    "The model took too long to analyze the image. "
+                    "Please try again."
+                )
+            else:
+                detail = error.response.text if error.response is not None else str(error)
+                st.error(f"The analysis request failed: {detail}")
         except ValueError as error:
             st.error(f"The server returned an invalid response: {error}")
         except requests.exceptions.RequestException as error:

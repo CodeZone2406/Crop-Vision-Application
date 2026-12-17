@@ -1,9 +1,20 @@
+import asyncio
 import base64
 import os
+
+from google.genai.errors import APIError as GeminiAPIError
+
 from langchain_core.messages import HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from models.analysis_model import AnalysisAssessment
+
+MODEL_TIMEOUT_SECONDS = 180
+
+
+class ModelProviderUnavailableError(RuntimeError):
+    """Raised when the model provider cannot process a request temporarily."""
+
 
 # CROP_ANALYSIS_PROMPT = """
 #     You are an expert agricultural scientist specializing in crop disease detection.
@@ -123,14 +134,14 @@ def get_model(provider: str | None = None):
         model = ChatGoogleGenerativeAI(
                 model=model_name,
                 google_api_key=api_key,
-                temperature=0
+                temperature=0,
+                request_timeout=MODEL_TIMEOUT_SECONDS,
         )
     
     else :
         raise ValueError(
             f"Unsupported provider: {provider}"
         )
-
     return model.with_structured_output(AnalysisAssessment)
 
 
@@ -174,5 +185,16 @@ async def vision_analyse_image(image_path: str, content_type: str | None, provid
         ]
     )
     
-    response = await model.ainvoke([message])
+    try:
+        response = await asyncio.wait_for(
+            model.ainvoke([message]),
+            timeout=MODEL_TIMEOUT_SECONDS,
+        )
+    except GeminiAPIError as error:
+        if error.code == 429 or (isinstance(error.code, int) and error.code >= 500):
+            raise ModelProviderUnavailableError(
+                "Gemini is temporarily unavailable. Please try again shortly."
+            ) from error
+        raise
+
     return response.model_dump(mode="json") # pyright: ignore[reportAttributeAccessIssue]

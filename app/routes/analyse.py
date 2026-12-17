@@ -8,7 +8,11 @@ from models.analysis_model import AnalysisResult
 from models.image_model import ImageRecord
 from models.user_model import UserRecord
 from services.image import validate_image, resize_image_if_needed, save_image
-from services.vision import vision_analyse_image
+from services.vision import (
+    MODEL_TIMEOUT_SECONDS,
+    ModelProviderUnavailableError,
+    vision_analyse_image,
+)
 from config.database import analysis_collection, images_collection
 
 
@@ -52,7 +56,16 @@ async def process_single_image(
     ext = filename.rsplit(".", 1)[-1] if "." in filename else "jpg"
     unique_name = f"{uuid.uuid4().hex}.{ext}"
     path = save_image(processed, "uploads", unique_name)
-    result = await vision_analyse_image(path, content_type, provider)
+    try:
+        result = await vision_analyse_image(path, content_type, provider)
+    except TimeoutError as error:
+        raise HTTPException(
+            status_code=504,
+            detail=f"The model did not finish the analysis within {MODEL_TIMEOUT_SECONDS} seconds.",
+        ) from error
+    except ModelProviderUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
     image_id = uuid.uuid4().hex
     analysis_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc)
