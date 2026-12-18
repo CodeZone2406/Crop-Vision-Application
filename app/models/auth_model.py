@@ -1,4 +1,11 @@
+import re
+
 from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator
+
+
+PASSWORD_PATTERN = re.compile(
+    r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).+$"
+)
 
 
 class Credentials(BaseModel):
@@ -17,6 +24,16 @@ class SignupCredentials(Credentials):
         if not normalized:
             raise ValueError("Username cannot be empty.")
         return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: SecretStr) -> SecretStr:
+        if PASSWORD_PATTERN.fullmatch(value.get_secret_value()) is None:
+            raise ValueError(
+                "Password must include a lowercase letter, an uppercase letter, "
+                "a digit, and a special character."
+            )
+        return value
 
 
 class AccessTokenResponse(BaseModel):
