@@ -6,8 +6,9 @@ from typing import Any
 
 import requests
 import streamlit as st
+from components.auth_bridge import auth_bridge
 
-DEFAULT_API_URL = os.getenv("CROP_API_URL", "http://127.0.0.1:8000").rstrip("/")
+DEFAULT_API_URL = os.getenv("CROP_API_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 180
 
 
@@ -134,6 +135,20 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
+import uuid
+
+if st.button("Test authentication bridge"):
+    st.session_state.auth_bridge_test_id = uuid.uuid4().hex
+
+if "auth_bridge_test_id" in st.session_state:
+    result = auth_bridge(
+        action="refresh",
+        api_url=DEFAULT_API_URL,
+        request_id=st.session_state.auth_bridge_test_id,
+    )
+
+    st.write("Bridge response:", result)
 
 def api_url(path: str) -> str:
     return f"{st.session_state.api_base_url.rstrip('/')}{path}"
