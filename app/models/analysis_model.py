@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -31,5 +32,5 @@ class AnalysisResult(AnalysisAssessment):
     image_id: str
     batch_id: str | None = None
     analysis_date: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
+        default_factory=lambda: datetime.now(UTC)
     )

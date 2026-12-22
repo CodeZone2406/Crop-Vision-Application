@@ -4,6 +4,7 @@ import re
 import time
 from typing import Any
 
+from altair import Type
 import requests
 import streamlit as st
 from components.auth_bridge import auth_bridge
@@ -251,87 +252,86 @@ def submit_local_auth(
 
 def render_auth_page(google_auth_available: bool) -> None:
     login_column = st.columns([1, 1.2, 1])[1]
-    with login_column:
-        with st.container(border=True):
-            st.markdown(":material/eco: Crop Vision")
-            st.title("Welcome")
-            auth_mode = st.segmented_control(
-                "Account",
-                ["Log in", "Sign up"],
-                default="Log in",
-                key="auth-mode",
+    with login_column, st.container(border=True):
+        st.markdown(":material/eco: Crop Vision")
+        st.title("Welcome")
+        auth_mode = st.segmented_control(
+            "Account",
+            ["Log in", "Sign up"],
+            default="Log in",
+            key="auth-mode",
+        )
+
+        if auth_mode == "Sign up":
+            with st.form("signup-form"):
+                username = st.text_input("Username", key="signup-username")
+                email = st.text_input("Email address", key="signup-email")
+                password = st.text_input(
+                    "Password",
+                    type="password",
+                    key="signup-password",
+                )
+                confirmation = st.text_input(
+                    "Confirm password",
+                    type="password",
+                    key="signup-password-confirmation",
+                )
+                submitted = st.form_submit_button(
+                    "Create account",
+                    type="primary",
+                    width="stretch",
+                )
+            if submitted:
+                if password != confirmation:
+                    st.error("The passwords do not match.")
+                else:
+                    submit_local_auth(
+                        "signup",
+                        email,
+                        password,
+                        username,
+                    )
+        else:
+            with st.form("login-form"):
+                email = st.text_input("Email address", key="login-email")
+                password = st.text_input(
+                    "Password",
+                    type="password",
+                    key="login-password",
+                )
+                submitted = st.form_submit_button(
+                    "Log in",
+                    type="primary",
+                    width="stretch",
+                )
+            if submitted:
+                submit_local_auth("login", email, password)
+
+        if google_auth_available:
+            st.divider()
+            if st.button(
+                "Sign up or log in with Google",
+                icon=":material/login:",
+                width="stretch",
+            ):
+                st.login()
+            st.caption(
+                "New Google users are signed up automatically; existing "
+                "users are logged in."
             )
-
-            if auth_mode == "Sign up":
-                with st.form("signup-form"):
-                    username = st.text_input("Username", key="signup-username")
-                    email = st.text_input("Email address", key="signup-email")
-                    password = st.text_input(
-                        "Password",
-                        type="password",
-                        key="signup-password",
-                    )
-                    confirmation = st.text_input(
-                        "Confirm password",
-                        type="password",
-                        key="signup-password-confirmation",
-                    )
-                    submitted = st.form_submit_button(
-                        "Create account",
-                        type="primary",
-                        width="stretch",
-                    )
-                if submitted:
-                    if password != confirmation:
-                        st.error("The passwords do not match.")
-                    else:
-                        submit_local_auth(
-                            "signup",
-                            email,
-                            password,
-                            username,
-                        )
-            else:
-                with st.form("login-form"):
-                    email = st.text_input("Email address", key="login-email")
-                    password = st.text_input(
-                        "Password",
-                        type="password",
-                        key="login-password",
-                    )
-                    submitted = st.form_submit_button(
-                        "Log in",
-                        type="primary",
-                        width="stretch",
-                    )
-                if submitted:
-                    submit_local_auth("login", email, password)
-
-            if google_auth_available:
-                st.divider()
-                if st.button(
-                    "Sign up or log in with Google",
-                    icon=":material/login:",
-                    width="stretch",
-                ):
-                    st.login()
-                st.caption(
-                    "New Google users are signed up automatically; existing "
-                    "users are logged in."
-                )
-            else:
-                st.divider()
-                st.button(
-                    "Sign up or log in with Google",
-                    icon=":material/login:",
-                    width="stretch",
-                    disabled=True,
-                )
-                st.warning(
-                    "Google sign-in is not configured for this Streamlit "
-                    "process. Start the app from the repository root and "
-                    "configure `[auth]` in `.streamlit/secrets.toml`."
-                )
+        else:
+            st.divider()
+            st.button(
+                "Sign up or log in with Google",
+                icon=":material/login:",
+                width="stretch",
+                disabled=True,
+            )
+            st.warning(
+                "Google sign-in is not configured for this Streamlit "
+                "process. Start the app from the repository root and "
+                "configure `[auth]` in `.streamlit/secrets.toml`."
+            )
 
 
 def get_history(
@@ -346,10 +346,10 @@ def get_history(
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict):
-        raise ValueError("The API returned an unexpected history format.")
+        raise TypeError("The API returned an unexpected history format.")
     analyses = data.get("analyses", [])
     if not isinstance(analyses, list):
-        raise ValueError("The API returned an unexpected history format.")
+        raise TypeError("The API returned an unexpected history format.")
     return [item for item in analyses if isinstance(item, dict)]
 
 
@@ -452,10 +452,6 @@ def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
     if notes:
         st.markdown("#### Additional notes")
         st.write(notes)
-
-    
-
-
 
 
 if "api_base_url" not in st.session_state:

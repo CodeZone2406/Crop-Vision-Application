@@ -3,7 +3,6 @@ import os
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
-
 load_dotenv()
 
 mongodb_uri = os.getenv("MONGODB_URI")
@@ -15,6 +14,7 @@ db = client["netra_vision_db"]
 analysis_collection = db["analysis"]
 images_collection = db["images"]
 users_collection = db["users"]
+sessions_collection = db["auth_sessions"]
 
 def init_db():
     images_collection.create_index("image_id", unique=True)
@@ -25,5 +25,12 @@ def init_db():
         "email",
         unique=True,
         partialFilterExpression={"email": {"$type": "string"}},
+    )
+    sessions_collection.create_index("session_id", unique=True)
+    sessions_collection.create_index("token_hash", unique=True)
+    sessions_collection.create_index("user_id")
+    sessions_collection.create_index(
+        "expires_at",
+        expireAfterSeconds=0,
     )
     print("Database indexes initialized successfully")

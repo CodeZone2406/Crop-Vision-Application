@@ -1,25 +1,25 @@
 import uuid
-from datetime import datetime, timezone
-
-from fastapi import APIRouter, HTTPException, status
-from fastapi.concurrency import run_in_threadpool
-from pymongo.errors import DuplicateKeyError
+from datetime import UTC, datetime
 
 from config.database import users_collection
+from fastapi import APIRouter, HTTPException, Response, status
+from fastapi.concurrency import run_in_threadpool
 from models.auth_model import (
     AccessTokenResponse,
     Credentials,
     SignupCredentials,
 )
 from models.user_model import UserRecord
+from pymongo.errors import DuplicateKeyError
 from security import (
     ACCESS_TOKEN_MAX_AGE_SECONDS,
+    REFRESH_TOKEN_MAX_AGE_SECONDS,
     create_access_token,
     get_token_serializer,
     hash_password,
     verify_password,
 )
-
+from services.session_service import create_auth_session
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -47,7 +47,9 @@ def _require_token_configuration() -> None:
     response_model=AccessTokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def signup(credentials: SignupCredentials) -> AccessTokenResponse:
+async def signup(
+    credentials: SignupCredentials, response: Response
+) -> AccessTokenResponse:
     _require_token_configuration()
     username = _normalize_username(credentials.username)
     email = _normalize_email(str(credentials.email))
@@ -77,7 +79,7 @@ async def signup(credentials: SignupCredentials) -> AccessTokenResponse:
         hash_password,
         credentials.password.get_secret_value(),
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     user = UserRecord(
         user_id=user_id,
         username=username,
@@ -89,6 +91,16 @@ async def signup(credentials: SignupCredentials) -> AccessTokenResponse:
 
     try:
         await run_in_threadpool(users_collection.insert_one, document)
+        refresh_token, _ = await run_in_threadpool(create_auth_session, user_id)
+        response.set_cookie(
+            key="crop_vision_refresh",
+            value=refresh_token,
+            httponly=True,
+            secure=False,
+            samesite="lax",
+            max_age=REFRESH_TOKEN_MAX_AGE_SECONDS,
+            path="/",
+        )
     except DuplicateKeyError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -140,15 +152,15 @@ async def login(credentials: Credentials) -> AccessTokenResponse:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if user.get("email") != email: # pyright: ignore[reportOptionalMemberAccess]
+    if user.get("email") != email:  # pyright: ignore[reportOptionalMemberAccess]
         await run_in_threadpool(
             users_collection.update_one,
-            {"user_id": user["user_id"]}, # pyright: ignore[reportOptionalSubscript]
+            {"user_id": user["user_id"]},  # pyright: ignore[reportOptionalSubscript]
             {"$set": {"email": email}},
         )
 
     return AccessTokenResponse(
-        access_token=create_access_token(user["user_id"]), # pyright: ignore[reportOptionalSubscript]
+        access_token=create_access_token(user["user_id"]),  # pyright: ignore[reportOptionalSubscript]
         expires_in=ACCESS_TOKEN_MAX_AGE_SECONDS,
-        username=user["username"], # pyright: ignore[reportOptionalSubscript]
+        username=user["username"],  # pyright: ignore[reportOptionalSubscript]
     )

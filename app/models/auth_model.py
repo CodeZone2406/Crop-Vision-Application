@@ -2,7 +2,6 @@ import re
 
 from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator
 
-
 PASSWORD_PATTERN = re.compile(
     r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).+$"
 )
@@ -14,7 +13,7 @@ class Credentials(BaseModel):
 
 
 class SignupCredentials(Credentials):
-    username: str = Field(min_length=1, max_length=64)
+    username: str = Field(min_length=1, max_length=12)
     password: SecretStr = Field(min_length=12, max_length=128)
 
     @field_validator("username")
