@@ -1,24 +1,21 @@
 import os
-import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
+from config.database import users_collection
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import id_token
 from itsdangerous import BadSignature
-from pymongo.errors import DuplicateKeyError
-
-from config.database import users_collection
 from models.user_model import UserRecord
+from pymongo.errors import DuplicateKeyError
 from security import (
     ACCESS_TOKEN_MAX_AGE_SECONDS,
     LOCAL_TOKEN_PREFIX,
     get_token_serializer,
 )
-
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -125,7 +122,7 @@ def get_current_user(
 
     username = email.strip().casefold()          
     display_name = claims.get("name") or username
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     existing_account = users_collection.find_one(
     {
         "$or": [

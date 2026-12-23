@@ -1,22 +1,21 @@
-from datetime import datetime, timezone
 import os
 import uuid
+from datetime import UTC, datetime
 
-from fastapi import APIRouter, Form, UploadFile, File, HTTPException, Depends
+from auth import get_current_user
+from config.database import analysis_collection, images_collection
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
-from auth import get_current_user
 from models.analysis_model import AnalysisResult
 from models.image_model import ImageRecord
 from models.user_model import UserRecord
-from services.image import validate_image, resize_image_if_needed, save_image
+from services.image import resize_image_if_needed, save_image, validate_image
 from services.vision import (
     MODEL_TIMEOUT_SECONDS,
     ModelProviderUnavailableError,
     vision_analyse_image,
 )
-from config.database import analysis_collection, images_collection
-
 
 router = APIRouter(
     prefix="/analyse",
@@ -70,7 +69,7 @@ async def process_single_image(
 
     image_id = uuid.uuid4().hex
     analysis_id = uuid.uuid4().hex
-    created_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
     image_record = ImageRecord(
         image_id=image_id,
         user_id=current_user.user_id,
@@ -106,8 +105,8 @@ async def process_single_image(
 
 @router.post("/batch")
 async def analyse_images(
-    files: list[UploadFile] = File(...),
-    current_user: UserRecord = Depends(get_current_user),
+    files: list[UploadFile] = File(...),  # noqa: B008
+    current_user: UserRecord = Depends(get_current_user),  # noqa: B008
     provider: str | None = Form(None),
 ):
     """Analyze multiple uploaded images.
@@ -152,8 +151,8 @@ async def analyse_images(
 
 @router.post("/")
 async def analyse_image(
-    file: UploadFile = File(...),
-    current_user: UserRecord = Depends(get_current_user),
+    file: UploadFile = File(...),  # noqa: B008
+    current_user: UserRecord = Depends(get_current_user),  # noqa: B008
     provider: str | None = Form(None),
 ):
     """Analyze a single uploaded image.
@@ -190,7 +189,7 @@ async def analyse_image(
 
 @router.get("/analyses")
 async def list_analyses(
-    current_user: UserRecord = Depends(get_current_user),
+    current_user: UserRecord = Depends(get_current_user),  # noqa: B008
 ):
     def _convert_obj(obj):
         # recursively convert ObjectId to str for JSON serialization
@@ -208,8 +207,8 @@ async def list_analyses(
                 from bson import ObjectId
                 if isinstance(obj, ObjectId):
                     return str(obj)
-        except Exception:
-                pass
+        except Exception:  # noqa: TRY203
+                raise
         return obj
 
     analyses = [
@@ -222,7 +221,7 @@ async def list_analyses(
 @router.get("/images/{image_id}")
 async def get_analysis_image(
     image_id: str,
-    current_user: UserRecord = Depends(get_current_user),
+    current_user: UserRecord = Depends(get_current_user),  # noqa: B008
 ):
     image = images_collection.find_one(
         {"image_id": image_id, "user_id": current_user.user_id}
@@ -243,7 +242,7 @@ async def get_analysis_image(
 @router.get("/analyses/{analysis_id}")
 async def get_analysis_by_id(
     analysis_id: str,
-    current_user: UserRecord = Depends(get_current_user),
+    current_user: UserRecord = Depends(get_current_user),  # noqa: B008
 ):
     analyses = []
     cursor = analysis_collection.find(

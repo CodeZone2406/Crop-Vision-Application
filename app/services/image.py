@@ -1,6 +1,7 @@
-from PIL import Image
 import io
 import os
+
+from PIL import Image
 
 ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png"]
 MAX_IMAGE_DIMENSION = 2048

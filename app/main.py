@@ -1,8 +1,9 @@
-from fastapi import FastAPI, Request
-from config.database import init_db
-from dotenv import load_dotenv
 import logging
 import time
+
+from config.database import init_db
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 load_dotenv()
@@ -15,8 +16,8 @@ logging.basicConfig(
 logger = logging.getLogger("crop_vision_logger")
 
 
-from routes.auth_routes import router as auth_router
 from routes.analyse import router as analyze_router
+from routes.auth_routes import router as auth_router
 
 app = FastAPI(
     title="Crop Vision API",

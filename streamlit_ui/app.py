@@ -1,10 +1,8 @@
-import json
 import os
 import re
 import time
 from typing import Any
 
-from altair import Type
 import requests
 import streamlit as st
 from components.auth_bridge import auth_bridge
@@ -721,7 +719,7 @@ with analyze_tab:
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, dict):
-                    raise ValueError("The server returned an unexpected analysis format.")
+                    raise TypeError("The server returned an unexpected analysis format.")
                 st.session_state.last_results = payload
                 st.session_state.analysis_completed = True
                 st.session_state.analysis_history = None

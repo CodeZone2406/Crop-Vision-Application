@@ -2,12 +2,11 @@ import asyncio
 import base64
 import os
 
+import openai
 from google.genai.errors import APIError as GeminiAPIError
-
 from langchain_core.messages import HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
-import openai
 from models.analysis_model import AnalysisAssessment
 
 MODEL_TIMEOUT_SECONDS = 180

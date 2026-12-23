@@ -118,7 +118,7 @@ async def signup(
 
 
 @router.post("/login", response_model=AccessTokenResponse)
-async def login(credentials: Credentials) -> AccessTokenResponse:
+async def login(credentials: Credentials, response: Response) -> AccessTokenResponse:
     _require_token_configuration()
     email = _normalize_email(str(credentials.email))
     user = await run_in_threadpool(
@@ -158,6 +158,22 @@ async def login(credentials: Credentials) -> AccessTokenResponse:
             {"user_id": user["user_id"]},  # pyright: ignore[reportOptionalSubscript]
             {"$set": {"email": email}},
         )
+        
+    
+    refresh_token, _ = await run_in_threadpool(
+        create_auth_session,
+        user["user_id"], # pyright: ignore[reportOptionalSubscript]
+    )
+    
+    response.set_cookie(
+        key="crop_vision_refresh",
+        value=refresh_token,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        max_age=REFRESH_TOKEN_MAX_AGE_SECONDS,
+        path="/",
+    )
 
     return AccessTokenResponse(
         access_token=create_access_token(user["user_id"]),  # pyright: ignore[reportOptionalSubscript]
