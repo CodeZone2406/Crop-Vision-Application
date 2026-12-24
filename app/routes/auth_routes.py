@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from config.database import users_collection
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from models.auth_model import (
     AccessTokenResponse,
@@ -19,7 +19,12 @@ from security import (
     hash_password,
     verify_password,
 )
-from services.session_service import create_auth_session
+from services.session_service import (
+    create_auth_session,
+    revoke_auth_session,
+    rotate_refresh_token,
+)
+from starlette.status import HTTP_401_UNAUTHORIZED
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -180,3 +185,85 @@ async def login(credentials: Credentials, response: Response) -> AccessTokenResp
         expires_in=ACCESS_TOKEN_MAX_AGE_SECONDS,
         username=user["username"],  # pyright: ignore[reportOptionalSubscript]
     )
+
+@router.post("/refresh", response_model=AccessTokenResponse)
+async def refresh_access_token(
+    request: Request,
+    response: Response,
+) -> AccessTokenResponse:
+    _require_token_configuration()
+    
+    refresh_token = request.cookies.get("crop_vision_refresh")
+    
+    if not refresh_token:
+        raise HTTPException(
+            status_code=HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is missing",
+        )
+    
+    result = await run_in_threadpool(
+        rotate_refresh_token,
+        refresh_token
+    )
+    
+    if result is None:
+        raise HTTPException(
+            status_code=HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token"
+        )
+        
+    
+    new_refresh_token, session = result
+    
+    user = await run_in_threadpool(
+        users_collection.find_one,
+        {"user_id": session.user_id},
+        {"_id": 0, "username": 1},
+    )
+    
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account not found"
+        )
+        
+    response.set_cookie(
+        key="crop-refresh-cookie",
+        value=new_refresh_token,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        max_age=REFRESH_TOKEN_MAX_AGE_SECONDS,
+        path="/",
+    )
+    
+    return AccessTokenResponse(
+        access_token=create_access_token(session.user_id),
+        expires_in=ACCESS_TOKEN_MAX_AGE_SECONDS,
+        username=user["username"],
+    )
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    response: Response,
+) -> dict[str, str]:
+    
+    refresh_token = request.cookies.get("crop-vision-refresh")
+    
+    if refresh_token:
+        await run_in_threadpool(
+            revoke_auth_session,
+            refresh_token,
+        )
+        
+    
+    response.delete_cookie(
+        key="crop-vison-refresh",
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/",
+    )
+    
+    return {"message": "Logged out successfully."}
