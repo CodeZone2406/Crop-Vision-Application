@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import uuid
 from typing import Any
 
 import requests
@@ -135,20 +136,6 @@ st.markdown(
 )
 
 
-import uuid
-
-if st.button("Test authentication bridge"):
-    st.session_state.auth_bridge_test_id = uuid.uuid4().hex
-
-if "auth_bridge_test_id" in st.session_state:
-    result = auth_bridge(
-        action="refresh",
-        api_url=DEFAULT_API_URL,
-        request_id=st.session_state.auth_bridge_test_id,
-    )
-
-    st.write("Bridge response:", result)
-
 def api_url(path: str) -> str:
     return f"{st.session_state.api_base_url.rstrip('/')}{path}"
 
@@ -182,64 +169,96 @@ def submit_local_auth(
     if username is not None:
         credentials["username"] = username
 
-    try:
-        try:
-            response = requests.post(
-                f"{DEFAULT_API_URL}/auth/{path}",
-                json=credentials,
-                timeout=REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()
-        except requests.exceptions.HTTPError as error:
-            status_code = (
-                error.response.status_code
-                if error.response is not None
-                else None
-            )
-            if status_code == 401:
-                raise InvalidCredentialsError from error
-            if status_code == 409:
-                raise AccountConflictError from error
-            if status_code == 422:
-                raise AuthenticationInputError(path) from error
-            if status_code == 429 or (
-                status_code is not None and status_code >= 500
-            ):
-                raise AuthenticationServiceError from error
-            raise AuthenticationError from error
+    st.session_state.auth_bridge_pending = {
+        "action": path,
+        "payload": credentials,
+        "request_id": uuid.uuid4().hex,
+    }
+    st.rerun()
 
-        try:
-            payload = response.json()
-        except ValueError as error:
-            raise AuthenticationResponseError from error
 
-        if not isinstance(payload, dict):
-            raise AuthenticationResponseError
-        access_token = payload.get("access_token")
-        expires_in = payload.get("expires_in")
-        username = payload.get("username")
-        if (
-            not isinstance(access_token, str)
-            or not access_token
-            or not isinstance(expires_in, int)
-            or not isinstance(username, str)
-            or not username
+def process_auth_bridge() -> None:
+    pending = st.session_state.get("auth_bridge_pending")
+    if not isinstance(pending, dict):
+        return
+
+    action = pending.get("action")
+    request_id = pending.get("request_id")
+    if not isinstance(action, str) or not isinstance(request_id, str):
+        st.session_state.pop("auth_bridge_pending", None)
+        raise RuntimeError("The pending authentication request is invalid.")  # noqa: TRY004
+
+    result = auth_bridge(
+        action=action,
+        api_url=st.session_state.api_base_url,
+        request_id=request_id,
+        payload=pending.get("payload"),
+    )
+    if not isinstance(result, dict) or result.get("request_id") != request_id:
+        message = (
+            "Restoring your session..."
+            if action == "refresh"
+            else "Contacting authentication service..."
+        )
+        st.info(message)
+        st.stop()
+
+    st.session_state.pop("auth_bridge_pending", None)
+
+    if not result.get("ok"):
+        status_code = result.get("status_code")
+        if action == "refresh" and status_code == 401:
+            return
+        if status_code == 401:
+            error = InvalidCredentialsError()
+        elif status_code == 409:
+            error = AccountConflictError()
+        elif status_code == 422:
+            error = AuthenticationInputError(action)
+        elif status_code == 429 or (
+            isinstance(status_code, int) and status_code >= 500
         ):
-            raise AuthenticationResponseError
-    except AuthenticationError as error:
-        st.error(error.user_message, title=error.title)
+            error = AuthenticationServiceError()
+        elif (
+            result.get("error")
+            == "Unable to connect to the authentication server."
+        ):
+            error = AuthenticationConnectionError()
+        else:
+            error = AuthenticationError()
+        st.session_state.auth_bridge_error = (
+            error.title,
+            error.user_message,
+        )
         return
-    except requests.exceptions.Timeout:
-        auth_error = AuthenticationTimeoutError()
-        st.error(auth_error.user_message, title=auth_error.title)
-        return
-    except requests.exceptions.ConnectionError:
-        auth_error = AuthenticationConnectionError()
-        st.error(auth_error.user_message, title=auth_error.title)
-        return
-    except requests.exceptions.RequestException:
-        auth_error = AuthenticationConnectionError()
-        st.error(auth_error.user_message, title=auth_error.title)
+
+    if action == "logout":
+        for key in (
+            "local_access_token",
+            "local_auth_expires_at",
+            "local_auth_username",
+        ):
+            st.session_state.pop(key, None)
+        st.session_state.auth_restore_attempted = True
+        st.rerun()
+
+    access_token = result.get("access_token")
+    expires_in = result.get("expires_in")
+    username = result.get("username")
+    if (
+        not isinstance(access_token, str)
+        or not access_token
+        or isinstance(expires_in, bool)
+        or not isinstance(expires_in, (int, float))
+        or expires_in <= 0
+        or not isinstance(username, str)
+        or not username
+    ):
+        error = AuthenticationResponseError()
+        st.session_state.auth_bridge_error = (
+            error.title,
+            error.user_message,
+        )
         return
 
     st.session_state.local_access_token = access_token
@@ -476,6 +495,27 @@ if local_token and (
     ):
         st.session_state.pop(key, None)
     local_token = None
+    st.session_state.auth_restore_attempted = False
+
+process_auth_bridge()
+local_token = st.session_state.get("local_access_token")
+
+if (
+    not google_login_status
+    and not local_token
+    and not st.session_state.get("auth_restore_attempted", False)
+):
+    st.session_state.auth_restore_attempted = True
+    st.session_state.auth_bridge_pending = {
+        "action": "refresh",
+        "payload": {},
+        "request_id": uuid.uuid4().hex,
+    }
+    st.rerun()
+
+auth_bridge_error = st.session_state.pop("auth_bridge_error", None)
+if isinstance(auth_bridge_error, tuple) and len(auth_bridge_error) == 2:
+    st.error(auth_bridge_error[1], title=auth_bridge_error[0])
 
 if not google_login_status and not local_token:
     render_auth_page(google_auth_available)
@@ -511,12 +551,11 @@ with st.sidebar:
     st.caption("Crop health analysis, made easier to understand.")
     if st.button("Log out", icon=":material/logout:", width="stretch"):
         if local_token:
-            for key in (
-                "local_access_token",
-                "local_auth_expires_at",
-                "local_auth_username",
-            ):
-                st.session_state.pop(key, None)
+            st.session_state.auth_bridge_pending = {
+                "action": "logout",
+                "payload": {},
+                "request_id": uuid.uuid4().hex,
+            }
             st.rerun()
         else:
             st.logout()
