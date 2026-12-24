@@ -98,7 +98,7 @@ async def signup(
         await run_in_threadpool(users_collection.insert_one, document)
         refresh_token, _ = await run_in_threadpool(create_auth_session, user_id)
         response.set_cookie(
-            key="crop_vision_refresh",
+            key="crop-refresh-cookie",
             value=refresh_token,
             httponly=True,
             secure=False,
@@ -171,7 +171,7 @@ async def login(credentials: Credentials, response: Response) -> AccessTokenResp
     )
     
     response.set_cookie(
-        key="crop_vision_refresh",
+        key="crop-refresh-cookie",
         value=refresh_token,
         httponly=True,
         secure=False,
@@ -193,7 +193,7 @@ async def refresh_access_token(
 ) -> AccessTokenResponse:
     _require_token_configuration()
     
-    refresh_token = request.cookies.get("crop_vision_refresh")
+    refresh_token = request.cookies.get("crop-refresh-cookie")
     
     if not refresh_token:
         raise HTTPException(
@@ -249,7 +249,7 @@ async def logout(
     response: Response,
 ) -> dict[str, str]:
     
-    refresh_token = request.cookies.get("crop-vision-refresh")
+    refresh_token = request.cookies.get("crop-refresh-cookie")
     
     if refresh_token:
         await run_in_threadpool(
@@ -259,7 +259,7 @@ async def logout(
         
     
     response.delete_cookie(
-        key="crop-vison-refresh",
+        key="crop-refresh-cookie",
         httponly=True,
         secure=False,
         samesite="lax",
