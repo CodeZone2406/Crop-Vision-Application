@@ -30,9 +30,7 @@ class InvalidCredentialsError(AuthenticationError):
 
 class AccountConflictError(AuthenticationError):
     title = "Account already exists"
-    user_message = (
-        "That username or email is already in use. Try logging in instead."
-    )
+    user_message = "That username or email is already in use. Try logging in instead."
 
 
 class AuthenticationInputError(AuthenticationError):
@@ -63,9 +61,7 @@ class AuthenticationTimeoutError(AuthenticationError):
 
 class AuthenticationConnectionError(AuthenticationError):
     title = "Connection problem"
-    user_message = (
-        "Could not connect to the authentication service. Please try again."
-    )
+    user_message = "Could not connect to the authentication service. Please try again."
 
 
 class AuthenticationResponseError(AuthenticationError):
@@ -220,10 +216,7 @@ def process_auth_bridge() -> None:
             isinstance(status_code, int) and status_code >= 500
         ):
             error = AuthenticationServiceError()
-        elif (
-            result.get("error")
-            == "Unable to connect to the authentication server."
-        ):
+        elif result.get("error") == "Unable to connect to the authentication server.":
             error = AuthenticationConnectionError()
         else:
             error = AuthenticationError()
@@ -377,8 +370,7 @@ def delete_analysis(
     analysis_id: str,
 ) -> None:
     response = requests.delete(
-        f"{base_url.rstrip('/')}/analyse/delete-analysis/"
-        f"{quote(analysis_id, safe='')}",
+        f"{base_url.rstrip('/')}/analyse/delete-analysis/{quote(analysis_id, safe='')}",
         headers=headers,
         timeout=REQUEST_TIMEOUT,
     )
@@ -401,7 +393,7 @@ def get_analysis_image(
     return response.content
 
 
-@st.dialog(title = "Analysis Image", width="medium", position = "center", dismissible = True)
+@st.dialog(title="Analysis Image", width="medium", position="center", dismissible=True)
 def show_analysis_image(image_data: bytes, alt_text: str) -> None:
     st.image(image_data, width="stretch", alt=alt_text)
 
@@ -517,8 +509,12 @@ def render_analysis(analysis: dict[str, Any], key_prefix: str) -> None:
             title = treatment.get("treatment_name") or f"Recommendation {index}"
             treatment_type = treatment.get("treatment_type")
             urgency = treatment.get("urgency")
-            details = " · ".join(str(value) for value in (treatment_type, urgency) if value)
-            with st.expander(f"{index}. {title}" + (f" — {details}" if details else "")):
+            details = " · ".join(
+                str(value) for value in (treatment_type, urgency) if value
+            )
+            with st.expander(
+                f"{index}. {title}" + (f" — {details}" if details else "")
+            ):
                 st.markdown(format_instructions(treatment.get("instructions")))
     else:
         st.info("No treatment recommendations were provided.")
@@ -543,8 +539,7 @@ if google_login_status:
 local_token = st.session_state.get("local_access_token")
 local_expires_at = st.session_state.get("local_auth_expires_at", 0)
 if local_token and (
-    not isinstance(local_expires_at, (int, float))
-    or local_expires_at <= time.time()
+    not isinstance(local_expires_at, (int, float)) or local_expires_at <= time.time()
 ):
     for key in (
         "local_access_token",
@@ -598,6 +593,8 @@ if "history_error" not in st.session_state:
     st.session_state.history_error = None
 if "pending_analysis_delete" not in st.session_state:
     st.session_state.pending_analysis_delete = None
+if "upload_widget_version" not in st.session_state:
+    st.session_state.upload_widget_version = 0
 
 
 username = (
@@ -629,6 +626,9 @@ with st.sidebar:
 
     if st.button("＋ New analysis", width="stretch"):
         st.session_state.selected_analysis_id = None
+        st.session_state.last_results = None
+        st.session_state.pop("analysis_completed", None)
+        st.session_state.upload_widget_version += 1
 
     st.divider()
     st.markdown("### Analysis history")
@@ -636,7 +636,10 @@ with st.sidebar:
         st.session_state.analysis_history = None
         st.session_state.history_error = None
     try:
-        if st.session_state.analysis_history is None and not st.session_state.history_error:
+        if (
+            st.session_state.analysis_history is None
+            and not st.session_state.history_error
+        ):
             st.session_state.analysis_history = get_history(
                 current_api_url,
                 API_HEADERS,
@@ -654,7 +657,9 @@ with st.sidebar:
         st.session_state.history_error = f"Could not read the history response: {error}"
         analyses = []
     except requests.exceptions.RequestException as error:
-        st.session_state.history_error = f"Could not connect to the history service: {error}"
+        st.session_state.history_error = (
+            f"Could not connect to the history service: {error}"
+        )
         analyses = []
 
     if st.session_state.history_error:
@@ -692,7 +697,7 @@ with st.sidebar:
                 width="stretch",
                 disabled=not isinstance(delete_id, str) or not delete_id,
             ):
-                request_analysis_deletion(delete_id) # pyright: ignore[reportArgumentType]
+                request_analysis_deletion(delete_id)  # pyright: ignore[reportArgumentType]
 
 pending_analysis_delete = st.session_state.pending_analysis_delete
 if isinstance(pending_analysis_delete, str) and pending_analysis_delete:
@@ -707,7 +712,6 @@ selected_analysis = next(
     ),
     None,
 )
-
 
 
 if selected_analysis:
@@ -725,9 +729,7 @@ if selected_analysis:
             )
         except requests.exceptions.HTTPError as error:
             status_code = (
-                error.response.status_code
-                if error.response is not None
-                else None
+                error.response.status_code if error.response is not None else None
             )
             if status_code == 404:
                 st.info("The image for this analysis is no longer available.")
@@ -747,7 +749,6 @@ if selected_analysis:
                     icon=":material/zoom_in:",
                 ):
                     show_analysis_image(image_data, image_alt)
-            
 
     st.title(selected_analysis.get("crop_detected") or "Plant analysis")
     st.caption(
@@ -773,11 +774,12 @@ with analyze_tab:
     st.subheader("Upload plant images")
     st.write("Choose one image or several to analyze them together.")
     uploaded_files = st.file_uploader(
+        key=f"analysis-upload-{st.session_state.upload_widget_version}",
         label="Select JPEG or PNG images",
         type=["jpg", "jpeg", "png"],
         accept_multiple_files=True,
     )
-    
+
     with st.sidebar:
         st.header("Model Configuration")
         selected_label = st.radio(
@@ -822,11 +824,16 @@ with analyze_tab:
         endpoint = "/analyse/" if len(uploaded_files) == 1 else "/analyse/batch"
         field_name = "file" if len(uploaded_files) == 1 else "files"
         files = [
-            (field_name, (item.name, item.getvalue(), item.type or "application/octet-stream"))
+            (
+                field_name,
+                (item.name, item.getvalue(), item.type or "application/octet-stream"),
+            )
             for item in uploaded_files
         ]
         try:
-            with st.spinner("Analyzing your image" + ("s" if len(files) > 1 else "") + "..."):
+            with st.spinner(
+                "Analyzing your image" + ("s" if len(files) > 1 else "") + "..."
+            ):
                 response = requests.post(
                     api_url(endpoint),
                     files=files,
@@ -837,7 +844,9 @@ with analyze_tab:
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, dict):
-                    raise TypeError("The server returned an unexpected analysis format.")
+                    raise TypeError(
+                        "The server returned an unexpected analysis format."
+                    )
                 st.session_state.last_results = payload
                 st.session_state.analysis_completed = True
                 st.session_state.analysis_history = None
@@ -850,9 +859,7 @@ with analyze_tab:
             )
         except requests.exceptions.HTTPError as error:
             status_code = (
-                error.response.status_code
-                if error.response is not None
-                else None
+                error.response.status_code if error.response is not None else None
             )
             if status_code in (429, 503):
                 st.error(
@@ -861,11 +868,12 @@ with analyze_tab:
                 )
             elif status_code == 504:
                 st.error(
-                    "The model took too long to analyze the image. "
-                    "Please try again."
+                    "The model took too long to analyze the image. Please try again."
                 )
             else:
-                detail = error.response.text if error.response is not None else str(error)
+                detail = (
+                    error.response.text if error.response is not None else str(error)
+                )
                 st.error(f"The analysis request failed: {detail}")
         except ValueError as error:
             st.error(f"The server returned an invalid response: {error}")
@@ -891,11 +899,14 @@ with analyze_tab:
                     if isinstance(result, dict):
                         render_analysis(result, f"latest-{index}")
                     else:
-                        st.warning("This image did not include a readable analysis result.")
+                        st.warning(
+                            "This image did not include a readable analysis result."
+                        )
         else:
             result = result_payload.get("result")
             if isinstance(result, dict):
                 render_analysis(result, "latest-single")
             else:
-                st.warning("The server response did not include a readable analysis result.")
-        
+                st.warning(
+                    "The server response did not include a readable analysis result."
+                )
