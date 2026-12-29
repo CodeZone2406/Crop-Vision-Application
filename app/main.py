@@ -77,5 +77,6 @@ async def root():
             "GET /analyses": "Retrieve a list of all analyses performed",
             "GET /analyses/{analysis_id}": "Retrieve the details of a specific analysis by ID",
             "GET /analyse/images/{image_id}": "Retrieve an image belonging to the authenticated user",
+            "DELETE /analyse/delete-analysis/{analysis_id}": "Deletes An image belonging to the authenticated user"
         }
     }

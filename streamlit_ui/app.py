@@ -3,6 +3,7 @@ import re
 import time
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 import requests
 import streamlit as st
@@ -370,6 +371,20 @@ def get_history(
     return [item for item in analyses if isinstance(item, dict)]
 
 
+def delete_analysis(
+    base_url: str,
+    headers: dict[str, str],
+    analysis_id: str,
+) -> None:
+    response = requests.delete(
+        f"{base_url.rstrip('/')}/analyse/delete-analysis/"
+        f"{quote(analysis_id, safe='')}",
+        headers=headers,
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+
+
 def get_analysis_image(
     base_url: str,
     headers: dict[str, str],
@@ -393,6 +408,49 @@ def show_analysis_image(image_data: bytes, alt_text: str) -> None:
 
 def select_analysis(analysis_id: str) -> None:
     st.session_state.selected_analysis_id = analysis_id
+
+
+def request_analysis_deletion(analysis_id: str) -> None:
+    st.session_state.pending_analysis_delete = analysis_id
+
+
+@st.dialog("Delete analysis?", width="small")
+def confirm_analysis_deletion(analysis_id: str) -> None:
+    st.write("Delete this analysis and its uploaded image? This cannot be undone.")
+    confirm_column, cancel_column = st.columns(2)
+    if confirm_column.button(
+        "Delete",
+        icon=":material/delete:",
+        type="primary",
+        width="stretch",
+        key="confirm-analysis-delete",
+    ):
+        try:
+            delete_analysis(
+                st.session_state.api_base_url,
+                API_HEADERS,
+                analysis_id,
+            )
+        except requests.exceptions.HTTPError as error:
+            detail = error.response.text if error.response is not None else str(error)
+            st.error(f"Could not delete analysis: {detail}")
+        except requests.exceptions.RequestException as error:
+            st.error(f"Could not connect to delete the analysis: {error}")
+        else:
+            st.session_state.analysis_history = None
+            st.session_state.history_error = None
+            if st.session_state.selected_analysis_id == analysis_id:
+                st.session_state.selected_analysis_id = None
+            st.session_state.pending_analysis_delete = None
+            st.rerun()
+
+    if cancel_column.button(
+        "Cancel",
+        width="stretch",
+        key="cancel-analysis-delete",
+    ):
+        st.session_state.pending_analysis_delete = None
+        st.rerun()
 
 
 def readable_date(value: Any) -> str:
@@ -538,6 +596,8 @@ if "history_api_url" not in st.session_state:
     st.session_state.history_api_url = st.session_state.api_base_url.rstrip("/")
 if "history_error" not in st.session_state:
     st.session_state.history_error = None
+if "pending_analysis_delete" not in st.session_state:
+    st.session_state.pending_analysis_delete = None
 
 
 username = (
@@ -606,7 +666,11 @@ with st.sidebar:
             analysis_id = str(
                 analysis.get("analysis_id") or analysis.get("id") or f"history-{index}"
             )
-            st.button(
+            title_column, delete_column = st.columns(
+                [0.82, 0.18],
+                vertical_alignment="center",
+            )
+            title_column.button(
                 str(analysis.get("title") or "Untitled analysis"),
                 key=f"history-link-{analysis_id}",
                 type=(
@@ -618,6 +682,21 @@ with st.sidebar:
                 on_click=select_analysis,
                 args=(analysis_id,),
             )
+            delete_id = analysis.get("analysis_id")
+            if delete_column.button(
+                "",
+                key=f"history-delete-{analysis_id}",
+                icon=":material/delete:",
+                help="Delete this analysis",
+                type="tertiary",
+                width="stretch",
+                disabled=not isinstance(delete_id, str) or not delete_id,
+            ):
+                request_analysis_deletion(delete_id) # pyright: ignore[reportArgumentType]
+
+pending_analysis_delete = st.session_state.pending_analysis_delete
+if isinstance(pending_analysis_delete, str) and pending_analysis_delete:
+    confirm_analysis_deletion(pending_analysis_delete)
 
 selected_analysis = next(
     (
